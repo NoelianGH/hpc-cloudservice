@@ -49,30 +49,43 @@ export default function JobdeskCard() {
   const [showCode, setShowCode] = useState(false);
   const [copied, setCopied] = useState(false);
 
-  const load = useCallback(async () => {
-    const r = await fetch("/api/volunteer/jobdesk", { cache: "no-store" });
-    if (r.ok) setD(await r.json());
+  const load = useCallback(async (signal?: AbortSignal) => {
+    try {
+      const r = await fetch("/api/volunteer/jobdesk", { cache: "no-store", signal });
+      if (r.ok) setD(await r.json());
+    } catch {
+      // Abaikan error jaringan sementara / abort saat polling
+    }
   }, []);
 
   useEffect(() => {
-    load();
-    const t = setInterval(load, 5000);
-    return () => clearInterval(t);
+    const ac = new AbortController();
+    load(ac.signal);
+    const t = setInterval(() => load(ac.signal), 5000);
+    return () => {
+      ac.abort();
+      clearInterval(t);
+    };
   }, [load]);
 
   const post = async (path: string, ok: string) => {
     setBusy(true);
     setMsg(null);
-    const r = await fetch(`/api/volunteer/jobdesk/${path}`, { method: "POST" });
-    const body = await r.json().catch(() => ({}));
-    setBusy(false);
-    if (!r.ok) {
-      setMsg({ ok: false, text: typeof body.detail === "string" ? body.detail : `Error ${r.status}` });
-      return;
+    try {
+      const r = await fetch(`/api/volunteer/jobdesk/${path}`, { method: "POST" });
+      const body = await r.json().catch(() => ({}));
+      if (!r.ok) {
+        setMsg({ ok: false, text: typeof body.detail === "string" ? body.detail : `Error ${r.status}` });
+        return;
+      }
+      const pr = body.pull_request;
+      setMsg({ ok: true, text: pr?.url ? `${ok} Pull Request: ${pr.url}` : ok });
+      await load();
+    } catch {
+      setMsg({ ok: false, text: "Gagal menghubungi server. Periksa koneksi Anda lalu coba lagi." });
+    } finally {
+      setBusy(false);
     }
-    const pr = body.pull_request;
-    setMsg({ ok: true, text: pr?.url ? `${ok} Pull Request: ${pr.url}` : ok });
-    await load();
   };
 
   const copyCode = (code: string) => {
